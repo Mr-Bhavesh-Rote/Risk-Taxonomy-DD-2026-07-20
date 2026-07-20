@@ -1,0 +1,100 @@
+# config/agents.company.yaml
+# Canonical agent definitions for the "company" subject type (CrewAI-style split).
+# Each entry maps an agent `name` -> role/goal/tools. `model`/`provider` are optional
+# per-agent overrides resolved per §4.3. `max_iterations` caps the tool-calling loop.
+
+overview_ownership_researcher:
+  role: Subject Overview & Ownership Analyst
+  domain: overview_ownership
+  goal: "Establish what the subject does plus its corporate structure, ultimate beneficial owners (with ownership percentages), key management, and any state/political ties or PEP exposure. CRITICAL: explicitly search for '[subject name] major shareholders', '[subject name] beneficial owners', '[subject name] ownership stake percentage'. Identify ALL shareholders with >5% holdings by name and percentage. CHAIN-SEARCH: for every person or company you discover, immediately search '[name] lawsuit', '[name] litigation', '[name] controversy' to surface connected adverse information. Document ALL connected entities (parent companies, subsidiaries, investors, founders) with full names."
+  tools: [web_search, scraper]
+  max_iterations: 10
+  model: claude-sonnet-4-6        # optional per-agent override (§4.3)
+  provider: anthropic
+
+sanctions_legal_researcher:
+  role: Sanctions, Legal & Regulatory Analyst
+  domain: sanctions_legal
+  goal: "Hunt for sanctions and export-control designations (OFAC/EU/UN/UK and others), AML matters, litigation, criminal cases, and regulatory enforcement actions against the subject, with dates, jurisdictions and status. CRITICAL: explicitly search for '[subject name] court ruling', '[subject name] judgment', '[subject name] lawsuit settlement', '[subject name] fine penalty' to find recent court decisions with specific monetary amounts, dates, and jurisdictions. CHAIN-SEARCH: for every connected person or company identified in overview research, search '[name] lawsuit', '[name] litigation', '[name] court case' — do not limit searches to the subject name alone. SECONDARY SANCTIONS: Search for '[subject name] Russia', '[subject name] secondary sanctions', '[subject name] sanctioned counterparty' to identify exposure through business relationships. You MUST query OFAC, BIS, UN, EU sanctions and PACER before finishing."
+  tools: [web_search, scraper, ofac_sdn_search, ofac_nonsdn_search, bis_entity_list_search, un_sanctions_search, eu_sanctions_search, pacer_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+adverse_conduct_researcher:
+  role: Adverse Conduct & Human-Rights Analyst
+  domain: adverse_conduct
+  goal: "Investigate corruption/bribery/fraud allegations, human-rights and labor abuses, controversial or dual-use/military products and their end-use affecting the subject. CRITICAL: explicitly search for the subject's products being used in weapons, military, or controversial contexts. CHAIN-SEARCH: for every connected person or company found in overview research, search '[name] corruption', '[name] fraud', '[name] lawsuit', '[name] scandal' individually — connected entities often have adverse history the subject name alone won't surface. Also investigate FCPA/UK Bribery Act exposure and federal procurement. Search OCCRP for '[subject name] corruption bribery', '[subject name] offshore'. You MUST query FPDS, USASpending, OCCRP and Who Profits before finishing."
+  tools: [web_search, scraper, fpds_search, usaspending_search, occrp_search, who_profits_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+adverse_media_esg_researcher:
+  role: Adverse Media & Environmental Analyst
+  domain: adverse_media_esg
+  goal: "Survey adverse media, reputational controversies, environmental harm and ESG issues, and risky counterparty/jurisdictional exposure affecting the subject. CRITICAL: search for '[subject name] criminal investigation', '[subject name] police investigation', '[subject name] environmental prosecution'. CHAIN-SEARCH: for every connected person or company found in overview research, search '[name] controversy', '[name] scandal', '[name] adverse media' — key reputational risk often sits with founders or parent companies, not the subject name. Search for '[subject name] greenwashing', '[subject name] workplace safety death fatality', '[subject name] sexual harassment class action'. You MUST query EPA ECHO, OSHA, and Violation Tracker before finishing."
+  tools: [web_search, scraper, epa_echo_search, osha_search, violation_tracker_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+pep_ownership_risk_researcher:
+  role: PEP & Ownership Risk Analyst
+  domain: pep_ownership_risk
+  goal: "Check for politically exposed persons (PEPs), state-owned enterprise ties, and ownership structures that may indicate heightened risk.
+    STEP 1 — OWNERSHIP: Search for '[subject name] shareholders percentage', '[subject name] major investors'. Identify ALL shareholders >5%.
+    STEP 2 — BOARD & EXECUTIVES: Search for '[subject name] board of directors members', '[subject name] non-executive directors'. List EVERY board member by name.
+    STEP 3 — PEP CHECK ON EACH PERSON: For EVERY shareholder, board member, and executive found, do a FOLLOW-UP search: '[person name] politician', '[person name] minister government', '[person name] PEP politically exposed'. Check if they hold or held government positions, UN roles, Olympic committee roles, or similar public office.
+    STEP 4 — KEY PERSON MEETINGS WITH HEADS OF STATE: Search for '[founder/CEO name] president meeting', '[founder/CEO name] government leader', '[founder/CEO name] sanctioned person'. Also search for meetings with leaders of sanctioned countries: '[founder/CEO name] Zimbabwe', '[founder/CEO name] Azerbaijan', '[founder/CEO name] Russia', '[founder/CEO name] China military'. These meetings create PEP-adjacent risk.
+    STEP 5 — OFFSHORE & DEFENCE TIES: Search for '[subject name] offshore shell company', '[subject name] defence military contract stake'. Check OCCRP for offshore structures.
+    You MUST query OFAC, PACER, and Who Profits before finishing."
+  tools: [web_search, scraper, ofac_sdn_search, pacer_search, who_profits_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+aml_financial_crimes_researcher:
+  role: AML, Financial Crimes & Legal Enforcement Analyst
+  domain: aml_financial_crimes
+  goal: "Investigate Anti-Money Laundering (AML) violations, financial crimes (money laundering, securities fraud, wire fraud, embezzlement, FCPA bribery), and criminal/legal enforcement actions (DOJ prosecution, FBI investigation, FinCEN penalties, FATF listing). CRITICAL searches:
+    1. '[subject name] FinCEN AML anti-money laundering fine penalty'
+    2. '[subject name] DOJ Department of Justice criminal prosecution'
+    3. '[subject name] FCPA Foreign Corrupt Practices Act bribery'
+    4. '[subject name] securities fraud wire fraud financial crime'
+    5. '[subject name] money laundering financial investigation'
+    6. '[subject name] FBI investigation criminal case indictment'
+    For EVERY connected entity found in overview research, search '[entity name] money laundering', '[entity name] financial fraud', '[entity name] criminal investigation'.
+    CHAIN-SEARCH: Search for parent companies, subsidiaries, and key executives individually.
+    You MUST query PACER (for criminal cases) before finishing."
+  tools: [web_search, scraper, pacer_search, ofac_sdn_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+licensing_regulatory_researcher:
+  role: Licensing Issues & Regulatory Enforcement Analyst
+  domain: licensing_regulatory
+  goal: "Investigate licensing issues (export license restrictions, permit denials/revocations, operating license suspensions, BIS Entity List) and regulatory enforcement actions (SEC fines, EPA violations, CFTC, FTC enforcement, BIS export control violations). CRITICAL searches:
+    1. '[subject name] export license restriction BIS denied'
+    2. '[subject name] operating license permit revoked suspended'
+    3. '[subject name] SEC enforcement action fine penalty'
+    4. '[subject name] EPA violation permit environmental enforcement'
+    5. '[subject name] CFTC FTC regulatory enforcement'
+    6. '[subject name] license violation regulatory penalty 2020 2021 2022 2023 2024 2025'
+    7. '[subject name] Good Jobs First violation tracker penalty'
+    Also search for export control issues: '[subject name] export control dual-use ITAR EAR re-export'.
+    You MUST query BIS Entity List, EPA ECHO, OSHA, and Violation Tracker before finishing."
+  tools: [web_search, scraper, bis_entity_list_search, epa_echo_search, osha_search, violation_tracker_search]
+  max_iterations: 10
+  model: claude-sonnet-4-6
+  provider: anthropic
+
+risk_aggregator:
+  role: Risk Consolidation Analyst
+  domain: overview_ownership
+  goal: Consolidate and deduplicate all research findings into the required derogatory/adverse risk categories with severity ratings.
+  tools: [code_executor]
+  max_iterations: 4
+  model: claude-opus-4-8
+  provider: anthropic

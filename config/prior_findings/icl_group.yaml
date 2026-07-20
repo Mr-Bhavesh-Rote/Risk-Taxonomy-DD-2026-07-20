@@ -1,0 +1,112 @@
+# Prior findings from manual due diligence that automated research has not surfaced.
+# These are injected into the synthesizer context so they appear in the final report.
+# Each finding must have: claim, tag (CONFIRMED/REPORTED/UNVERIFIED), category, source_description.
+# match_phrases: any bullet containing ANY of these phrases is treated as being about this finding
+# and will be removed+replaced with the canonical bullet (for must_include findings).
+
+subject_patterns:
+  - "ICL Group"
+  - "ICL Group Ltd"
+  - "Israel Chemicals"
+
+findings:
+  - claim: "ICL-IP AMERICA INC held US Army contract W52P1J20R3006 to supply white phosphorus for weapons manufacturing (2020-2025). Supply chain: Bayer → ICL-IP America → US Army (Pine Bluff Arsenal) → Israeli military. NOTE: A GAO protest (B-418687) concerns Perimeter Solutions, not ICL — do not cite gao.gov/products/b-418687 for this finding. The specific FPDS/USASpending contract record for W52P1J20R3006 has not been retrieved."
+    tag: "UNVERIFIED"
+    category: "Defense / Surveillance / Aerospace / Government Sector"
+    source_description: "Prior manual due diligence; FPDS contract W52P1J20R3006 not independently retrieved. Do not cite GAO B-418687 (Perimeter Solutions). Tag as UNVERIFIED until specific contract record is retrieved from fpds.gov or usaspending.gov."
+    must_include: true
+    match_phrases:
+      - "w52p1j20r3006"
+      - "pine bluff arsenal"
+      - "icl-ip america"
+      - "white phosphorus for weapons"
+    include_in_sections:
+      - "risk_issues"
+
+  - claim: "Ofer Brothers Group (UBO: Idan Ofer's family, controlling shareholder of Israel Corporation which holds ~45% of ICL Group) was designated on the OFAC SDN List in 2011 for selling ships to Iran in violation of US sanctions, and again in 2012 as part of an $8.65M settlement by Tanker Pacific Management (a related company). Both designations were subsequently lifted. Source: US Treasury press releases tg1217 (2011) and tg1596 (2012)."
+    tag: "CONFIRMED"
+    category: "Sanctions / Watchlists"
+    source_description: "US Treasury Department press releases: home.treasury.gov/news/press-releases/tg1217 (2011 SDN designation) and home.treasury.gov/news/press-releases/tg1596 (2012 settlement and removal). Government primary sources."
+    must_include: true
+    match_phrases:
+      - "ofer brothers"
+      - "tanker pacific"
+      - "tg1217"
+      - "tg1596"
+    include_in_sections:
+      - "risk_issues"
+      - "pep_status"
+
+  - claim: "Idan Ofer (son of the late Sammy Ofer; beneficial owner of Ofer Brothers Group, which controls Israel Corporation Ltd., the ~45% anchor shareholder of ICL Group) appeared in the Panama Papers (ICIJ Offshore Leaks database) in connection with offshore structures. Idan Ofer is classified as a PEP-Level-2 (close associate of foreign senior official) due to family political connections in Israel."
+    tag: "REPORTED"
+    category: "PEP Screening"
+    source_description: "ICIJ Offshore Leaks database (offshoreleaks.icij.org); Panama Papers (2016). Prior manual due diligence."
+    must_include: true
+    match_phrases:
+      - "panama papers"
+      - "offshore leaks"
+    include_in_sections:
+      - "risk_issues"
+      - "pep_status"
+      - "company_ownership"
+
+  - claim: "Phoenix Holdings Ltd. holds approximately 5.01-6.39% of ICL Group shares. AP Investments III Ltd. (UK), which controls Phoenix Financial, has been associated with Jared Kushner (Trump son-in-law, former White House official). Connection not confirmed or denied from public sources."
+    tag: "UNVERIFIED"
+    category: "PEP Screening"
+    source_description: "Prior manual due diligence (January 2026); requires verification against Phoenix Holdings corporate registry and AP Investments III Ltd. filings at Companies House (UK)"
+    must_include: true
+    match_phrases:
+      - "phoenix holdings"
+      - "ap investments iii"
+      - "jared kushner"
+    include_in_sections:
+      - "company_ownership"
+      - "pep_status"
+
+  - claim: "Israeli Supreme Court ordered ICL's Dead Sea Works to pay NIS 250 million (~$68 million USD) in water tariff fees for water pumped from 2018 until the end of its concession in 2030 (ruling December 2025). ICL called the ruling 'disproportionate'."
+    tag: "REPORTED"
+    category: "Litigation"
+    source_description: "Globes (en.globes.co.il); Israeli Supreme Court ruling December 2025. Prior manual due diligence."
+    must_include: true
+    match_phrases:
+      - "nis 250"
+      - "water tariff"
+    include_in_sections:
+      - "risk_issues"
+
+  - claim: "Israel's Ministry of Environmental Protection (Green Police) opened a second criminal investigation following a June 2022 Dead Sea brine leak, in addition to the ongoing criminal investigation related to the 2017 Ashalim Creek spill."
+    tag: "REPORTED"
+    category: "Operational Controversies / Safety Incidents"
+    source_description: "ICL Form 20-F self-disclosure; status of second investigation not confirmed in available sources"
+    must_include: true
+    match_phrases:
+      - "green police"
+      - "brine leak"
+      - "dead sea brine"
+    include_in_sections:
+      - "risk_issues"
+
+  - claim: "Yoav Doppelt (CEO of ICL Group since 2017) also serves as Chairman of Israel Corporation Ltd., creating a governance overlap between ICL Group and its controlling shareholder. ICL discloses this overlap in its annual 20-F filings."
+    tag: "REPORTED"
+    category: "PEP Screening"
+    source_description: "ICL Group Form 20-F annual report (self-disclosure); Israel Corporation Ltd. corporate filings."
+    must_include: true
+    match_phrases:
+      - "yoav doppelt"
+      - "governance overlap"
+      - "doppelt"
+    include_in_sections:
+      - "pep_status"
+      - "company_ownership"
+
+  - claim: "ICL Group's US subsidiaries have accumulated penalty records including: ICL-IP America Inc. (pesticide violation, 2009, CA-DPR, $40,000); ICL Supresta Inc. (workplace safety violation, 2009, OSHA, $29,500); ICL-IP America Inc. (environmental violation, 2016, EPA, $14,854); ICL-IP America (workplace safety violation, 2012, OSHA, $9,000); ICL Industrial Products America Inc. (railroad safety violation, 2021, FRA, $5,000); total approximately $98,354 across five records."
+    tag: "REPORTED"
+    category: "Regulatory Action"
+    source_description: "Good Jobs First Violation Tracker (violationtracker.goodjobsfirst.org/parent/icl-group). Five individual penalty records confirmed."
+    must_include: true
+    match_phrases:
+      - "violation tracker"
+      - "goodjobsfirst"
+      - "icl-ip america"
+    include_in_sections:
+      - "risk_issues"
