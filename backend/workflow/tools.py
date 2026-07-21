@@ -1,6 +1,6 @@
 """Tool & data layer (§4.5) with provenance capture.
 
-Each research subagent calls these tools. The search provider is pluggable (Tavily
+Each research subagent calls these tools. The search provider is pluggable (Bright Data
 default). Every scrape records the fetched text so the verifier can later ground claims
 against the exact source content. Tools return plain dicts/strings (model-friendly) and
 also append provenance to a per-branch collector passed in by the research node.
@@ -8,9 +8,11 @@ also append provenance to a per-branch collector passed in by the research node.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
+from urllib.parse import quote_plus
 
 import httpx
 
@@ -28,59 +30,147 @@ class ToolContext:
 
     def record_source(self, url: str, *, title: str = "", publisher: str = "",
                       snippet: str = "", content: str = "") -> None:
+        # Strip NUL bytes — PostgreSQL VARCHAR fields reject \x00 characters.
+        # Bright Data Unlocker can return binary-encoded HTML with embedded NULs.
+        def _strip_nul(s: str) -> str:
+            return s.replace("\x00", "") if s else s
         self.fetched_sources.append({
-            "url": url, "title": title, "publisher": publisher, "snippet": snippet,
-            "content": content, "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "url": url, "title": _strip_nul(title), "publisher": publisher,
+            "snippet": _strip_nul(snippet), "content": _strip_nul(content),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
         })
 
 
 # --------------------------------------------------------------------------------------
-# Search provider (pluggable; Tavily default)
+# Search provider (pluggable; Bright Data default)
 # --------------------------------------------------------------------------------------
-def _tavily_search(query: str, max_results: int = 5) -> List[Dict[str, Any]]:
+_BRIGHTDATA_API_URL = "https://api.brightdata.com/request"
+
+
+def _brightdata_search(query: str, max_results: int = 5) -> List[Dict[str, Any]]:
+    """Search via Bright Data SERP API (Google via proxy zone)."""
     settings = get_settings()
-    if not settings.tavily_api_key:
+    if not settings.bright_data_api_token:
         return []
     try:
-        from tavily import TavilyClient
-
-        client = TavilyClient(api_key=settings.tavily_api_key)
-        resp = client.search(
-            query=query,
-            max_results=max_results,
-            include_raw_content=settings.search_include_raw_content,
-            search_depth=settings.search_depth,
+        encoded_query = quote_plus(query)
+        google_url = (
+            f"https://www.google.com/search?q={encoded_query}"
+            f"&hl={settings.bright_data_serp_hl}&gl={settings.bright_data_serp_gl}&brd_json=1"
         )
+        payload = {"zone": settings.bright_data_serp_zone, "url": google_url, "format": "raw"}
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {settings.bright_data_api_token}",
+        }
+        with httpx.Client(timeout=30) as client:
+            resp = client.post(_BRIGHTDATA_API_URL, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
         out = []
-        for r in resp.get("results", []):
-            raw = r.get("raw_content") or ""
+        for item in data.get("organic", [])[:max_results]:
             out.append({
-                "title": r.get("title", ""),
-                "url": r.get("url", ""),
-                "snippet": r.get("content", ""),
-                "content": raw[: settings.scrape_max_chars],
+                "title": item.get("title", ""),
+                "url": item.get("link", ""),
+                "snippet": item.get("description", ""),
+                # SERP does not return full page text; content is fetched by scrape_url via Unlocker.
+                "content": "",
             })
         return out
     except Exception as e:
         return [{"title": "", "url": "", "snippet": f"[search error] {e}", "content": ""}]
 
 
+def _brightdata_scrape_html(url: str) -> str:
+    """Fetch a URL's HTML via Bright Data Web Unlocker (bypasses bot protection).
+
+    Returns the decoded HTML string, or empty string if the content is binary/non-text.
+    Performs content-type and magic-byte checks BEFORE decoding to prevent binary data
+    from reaching lxml/trafilatura, which can crash the process with SIGABRT.
+    """
+    settings = get_settings()
+    payload = {"zone": settings.bright_data_unlocker_zone, "url": url, "format": "raw"}
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {settings.bright_data_api_token}",
+    }
+    with httpx.Client(timeout=60) as client:
+        resp = client.post(_BRIGHTDATA_API_URL, headers=headers, json=payload)
+        resp.raise_for_status()
+        raw: bytes = resp.content
+
+    if not raw:
+        return ""
+
+    # Reject binary content types — Unlocker may proxy PDFs, images, or archives.
+    ct = resp.headers.get("content-type", "").lower()
+    if any(t in ct for t in ("pdf", "image/", "video/", "audio/", "octet-stream", "zip")):
+        return ""
+
+    # Reject by magic bytes (PDF, PNG, GIF, ZIP, etc.)
+    if raw[:5] in (b"%PDF-", b"\x89PNG\r", b"GIF87", b"GIF89") or raw[:2] in (b"PK",):
+        return ""
+
+    # Reject if the sample contains too many NUL bytes — signals binary payload.
+    sample = raw[:2000]
+    if sample.count(b"\x00") > 5:
+        return ""
+
+    # Decode to text, ignoring undecodable bytes (avoids \ufffd replacement chars
+    # that can also confuse lxml).
+    try:
+        return raw.decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
 # Provider registry so the search backend is swappable.
 SEARCH_PROVIDERS: Dict[str, Callable[[str, int], List[Dict[str, Any]]]] = {
-    "tavily": _tavily_search,
+    "brightdata": _brightdata_search,
 }
 
 
-def web_search(query: str, ctx: ToolContext, *, provider: str = "tavily", max_results: int | None = None) -> List[Dict[str, Any]]:
-    """Search the web; record provenance (incl. full page content when available)."""
+def web_search(query: str, ctx: ToolContext, *, provider: str = "brightdata", max_results: int | None = None) -> List[Dict[str, Any]]:
+    """Search the web; record provenance (incl. full page content when available).
+
+    For Bright Data: SERP returns titles/urls/snippets only (no raw content). We fetch
+    full page content via Unlocker in parallel for all results — matching Tavily's
+    include_raw_content=True behavior. Content is stored for the verifier but NOT returned
+    to the model in the compact view (avoids flooding the transcript).
+    """
     settings = get_settings()
     n = max_results or settings.search_max_results
-    fn = SEARCH_PROVIDERS.get(provider, _tavily_search)
+    fn = SEARCH_PROVIDERS.get(provider, _brightdata_search)
     results = fn(query, n)
+
+    # Parallel Unlocker fetch: enrich each SERP result with full page content.
+    # _extract_main_text is defined below; Python resolves it at call time, not import time.
+    if settings.bright_data_api_token and settings.bright_data_unlocker_zone:
+        def _enrich(r: Dict[str, Any]) -> Dict[str, Any]:
+            url = r.get("url", "")
+            if not url:
+                return r
+            try:
+                html = _brightdata_scrape_html(url)
+                if not html:
+                    return r
+                text, scraped_title = _extract_main_text(html, url)
+                return {
+                    **r,
+                    "content": text[: settings.scrape_max_chars],
+                    "title": scraped_title or r.get("title", ""),
+                }
+            except Exception:
+                return r
+
+        max_workers = min(len(results), 4)
+        if max_workers > 0:
+            with ThreadPoolExecutor(max_workers=max_workers) as ex:
+                results = list(ex.map(_enrich, results))
+
     # Store the FULL page content on the source record (for the verifier's grounding), but
-    # return only a COMPACT view to the model — dumping 8×50k chars of raw content into the
-    # transcript on every search is what made research crawl. The agent can scrape_url a
-    # specific page if it needs the full text inline.
+    # return only a COMPACT view to the model — avoids flooding the transcript.
     compact: List[Dict[str, Any]] = []
     for r in results:
         if r.get("url"):
@@ -94,9 +184,29 @@ def web_search(query: str, ctx: ToolContext, *, provider: str = "tavily", max_re
 
 
 def scrape_url(url: str, ctx: ToolContext) -> Dict[str, Any]:
-    """Fetch a URL, extract the main text, and store it for the verifier."""
+    """Fetch a URL, extract the main text, and store it for the verifier.
+
+    Uses Bright Data Web Unlocker when configured (bypasses paywalls and bot protection).
+    Falls back to direct httpx for PDF files or when Unlocker is unavailable.
+    """
     settings = get_settings()
     text, title = "", ""
+
+    # PDFs are fetched directly regardless of provider — Unlocker returns HTML.
+    is_pdf = url.lower().endswith(".pdf")
+
+    if settings.bright_data_api_token and settings.bright_data_unlocker_zone and not is_pdf:
+        try:
+            html = _brightdata_scrape_html(url)
+            text, title = _extract_main_text(html, url)
+            ctx.record_source(url, title=title, content=text, snippet=text[:300])
+            ctx.record_call("scrape_url", {"url": url}, f"{len(text)} chars via Unlocker")
+            return {"url": url, "title": title, "text": text}
+        except Exception as e:
+            # Unlocker failed — fall through to direct httpx below.
+            ctx.record_call("scrape_url", {"url": url}, f"[unlocker error, retrying direct] {e}")
+
+    # Direct httpx fallback (also used for PDFs).
     try:
         headers = {
             "User-Agent": (
@@ -110,7 +220,7 @@ def scrape_url(url: str, ctx: ToolContext) -> Dict[str, Any]:
             resp = client.get(url)
             resp.raise_for_status()
             content_type = resp.headers.get("content-type", "")
-            if "application/pdf" in content_type or url.lower().endswith(".pdf"):
+            if "application/pdf" in content_type or is_pdf:
                 text, title = _extract_pdf_text(resp.content, url)
             else:
                 text, title = _extract_main_text(resp.text, url)
@@ -221,14 +331,14 @@ def code_executor(code: str, ctx: ToolContext) -> Dict[str, Any]:
 # available, but the tool name and provenance record make coverage auditable.
 # --------------------------------------------------------------------------------------
 def _site_search(query: str, site: str, ctx: ToolContext, *, max_results: int = 5) -> List[Dict[str, Any]]:
-    """Run a site-targeted web search and scrape the top results for full text.
+    """Run a site-targeted web search and scrape the top results for full text via Unlocker.
 
-    Only scrapes a URL if the web_search (Tavily) didn't already return content for it,
+    Only scrapes a URL if the web search didn't already return content for it,
     avoiding redundant fetches and reducing latency.
     """
     site_query = f"site:{site} {query}"
     results = web_search(site_query, ctx, max_results=max_results)
-    # Build a set of URLs that already have content from Tavily's raw_content.
+    # Build a set of URLs that already have content from prior fetches.
     urls_with_content = {
         s["url"] for s in ctx.fetched_sources
         if s.get("content") and len(s["content"]) > 100
