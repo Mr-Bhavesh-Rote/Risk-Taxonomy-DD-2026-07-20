@@ -1,44 +1,63 @@
 # config/tasks.company.yaml
-# Task DAG for the "company" subject type. Each task binds to one agent (by name in
-# agents.company.yaml) and declares its `depends_on` edges and `expected_output`.
-# The loader merges agents + tasks into the normalized WorkflowPlan (§5.2).
+# Task DAG for the "company" subject type.
+# Updated per stakeholder brief (2026-07-20) to align with 6-agent research framework.
 
 overview_ownership_research:
   agent: overview_ownership_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering brief subject overview, corporate structure, ownership, key management, and any state/political ties or PEP exposure.
+  expected_output: "1-2 paragraph factual overview of the subject covering: full legal name,
+    jurisdiction of incorporation, stock listing, founding date, primary business lines,
+    employee count, countries of operation, and key subsidiaries. Sources must be authoritative
+    (company website, LinkedIn, SEC filings). No assumptions."
 
 sanctions_legal_research:
   agent: sanctions_legal_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering sanctions/export-controls, AML, litigation, criminal cases, and regulatory enforcement with dates/jurisdictions/status.
+  expected_output: "Sanctions findings covering: OFAC SDN/Non-SDN, BIS Entity List, DoD lists,
+    US Executive Orders, EU Consolidated List, UN Consolidated List — for both the subject AND
+    all key shareholders/executives. Direct, secondary, and tertiary sanctions exposure assessed.
+    For each hit: designating authority, date, reason, current status (active/lifted/settled)."
 
 adverse_conduct_research:
   agent: adverse_conduct_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering corruption/bribery/fraud, human-rights/labor abuses, and controversial/dual-use/military products and end-use.
+  expected_output: "Litigation findings covering: criminal vs civil classification, court/jurisdiction,
+    date filed, judgement/outcome, and impact on subject. Minor/inconsequential litigation
+    grouped and summarized. Also covers corruption/bribery/fraud allegations, human-rights
+    and labor abuses, dual-use/military product controversies with dates and source URLs."
 
 adverse_media_esg_research:
   agent: adverse_media_esg_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering adverse media, reputational controversies, environmental harm/ESG, and risky counterparty/jurisdictional exposure.
+  expected_output: "Adverse media findings covering: scandals, investigative reports, financial
+    difficulties, reputational controversies, environmental harm, ESG issues. Each finding
+    includes date, entities involved, and source. Covers EPA/OSHA/Violation Tracker records."
 
 pep_ownership_risk_research:
   agent: pep_ownership_risk_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering politically exposed persons, state-owned enterprise ties, and ownership structures indicating heightened risk.
+  expected_output: "Ownership structure with all shareholders >5% by name and percentage,
+    full UBO chain to natural person level, and jurisdiction of each entity. PEP assessment
+    for all board members, executives, and UBOs — including current/former government roles,
+    political connections, and OFAC screening results."
 
 aml_financial_crimes_research:
   agent: aml_financial_crimes_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering AML violations, financial crimes (money laundering, securities fraud, wire fraud, FCPA bribery), and criminal enforcement actions (DOJ prosecution, FBI investigation, FinCEN penalties) with dates, jurisdictions and amounts.
+  expected_output: "AML/financial crimes findings covering: FinCEN penalties, DOJ/FBI criminal
+    cases, FCPA violations, securities/wire fraud, money laundering investigations. Each finding
+    includes date, enforcement authority, amount, and current status."
 
 licensing_regulatory_research:
   agent: licensing_regulatory_researcher
   depends_on: []
-  expected_output: findings[] with source_urls + narrative_markdown covering licensing issues (permit revocations, export license restrictions, BIS Entity List), and regulatory enforcement actions (SEC, EPA, CFTC, FTC fines, BIS export control violations) with dates and penalty amounts.
+  expected_output: "Licensing and regulatory enforcement findings covering: export license
+    restrictions, permit revocations, BIS Entity List hits, SEC/EPA/CFTC/FTC enforcement
+    actions, OSHA violations, Violation Tracker records. Each finding includes date, agency,
+    penalty amount, and current status."
 
 risk_aggregation:
   agent: risk_aggregator
   depends_on: [sanctions_legal_research, adverse_conduct_research, adverse_media_esg_research]
-  expected_output: derogatory/adverse findings bucketed by risk category with severity ratings.
+  expected_output: "Deduplicated adverse findings bucketed by DS-6031 risk taxonomy category
+    with confidence ratings and source IDs."
