@@ -34,8 +34,12 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = Field(default="", alias="LANGFUSE_SECRET_KEY")
     langfuse_host: str = Field(default="https://cloud.langfuse.com", alias="LANGFUSE_HOST")
 
-    # --- Search / tools ---
-    tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
+    # --- Search / tools (Bright Data) ---
+    bright_data_api_token: str = Field(default="", alias="BRIGHT_DATA_API_TOKEN")
+    bright_data_serp_zone: str = Field(default="tdi_serp", alias="BRIGHT_DATA_SERP_ZONE")
+    bright_data_unlocker_zone: str = Field(default="mcp_unlocker2", alias="BRIGHT_DATA_UNLOCKER_ZONE")
+    bright_data_serp_gl: str = Field(default="us", alias="BRIGHT_DATA_SERP_DEFAULT_GL")
+    bright_data_serp_hl: str = Field(default="en", alias="BRIGHT_DATA_SERP_DEFAULT_HL")
     scraper_user_agent: str = Field(default="deep-dd-bot/1.0", alias="SCRAPER_USER_AGENT")
     request_timeout_seconds: int = Field(default=30, alias="REQUEST_TIMEOUT_SECONDS")  # HTTP scraping
     llm_timeout_seconds: int = Field(default=120, alias="LLM_TIMEOUT_SECONDS")          # Anthropic calls
@@ -43,8 +47,6 @@ class Settings(BaseSettings):
 
     # --- Content depth (raise for richer/longer reports; lower to cut cost) ---
     search_max_results: int = Field(default=8, alias="SEARCH_MAX_RESULTS")              # results per web_search
-    search_depth: str = Field(default="advanced", alias="SEARCH_DEPTH")                    # "basic" (fast) | "advanced" (slower, deeper)
-    search_include_raw_content: bool = Field(default=True, alias="SEARCH_INCLUDE_RAW_CONTENT")  # store full page text (for verifier)
     scrape_max_chars: int = Field(default=50000, alias="SCRAPE_MAX_CHARS")              # per-page extracted text cap
     research_max_tokens: int = Field(default=8000, alias="RESEARCH_MAX_TOKENS")         # per research-agent output
     aggregator_max_tokens: int = Field(default=4000, alias="AGGREGATOR_MAX_TOKENS")
@@ -66,7 +68,7 @@ class Settings(BaseSettings):
     # full re-synthesis for a handful of weak citations. Raised to 0.85 to enforce strong
     # source grounding for compliance reports.
     revision_min_faithfulness: float = Field(default=0.85, alias="REVISION_MIN_FAITHFULNESS")
-    max_subagents: int = Field(default=1, alias="MAX_SUBAGENTS")                        # default 1 research employee
+    max_subagents: int = Field(default=6, alias="MAX_SUBAGENTS")                        # run all 6 phase-2 agents by default
     recursion_limit: int = Field(default=50, alias="RECURSION_LIMIT")
     run_budget_usd: float = Field(default=10.0, alias="RUN_BUDGET_USD")                 # soft per-run cost ceiling
 
@@ -81,6 +83,23 @@ class Settings(BaseSettings):
     export_storage_uri: str = Field(
         default="file:///var/deepdd/exports", alias="EXPORT_STORAGE_URI"
     )
+
+    # --- S3 report storage ---
+    s3_bucket: str = Field(default="", alias="S3_BUCKET")
+    s3_region: str = Field(default="us-east-1", alias="S3_REGION")
+    s3_folder: str = Field(default="deep_dd_reports", alias="S3_FOLDER")
+    s3_sse: str = Field(default="AES256", alias="S3_SSE")                        # server-side encryption
+    s3_presigned_expiry: int = Field(default=604800, alias="S3_PRESIGNED_EXPIRY") # 7 days
+    s3_upload_reports: bool = Field(default=False, alias="S3_UPLOAD_REPORTS")     # enable S3 upload
+    # AWS credentials — leave empty to use IAM role / env AWS_* vars
+    aws_access_key_id: str = Field(default="", alias="AWS_ACCESS_KEY_ID")
+    aws_secret_access_key: str = Field(default="", alias="AWS_SECRET_ACCESS_KEY")
+
+    # --- Webhook delivery ---
+    webhook_enabled: bool = Field(default=True, alias="WEBHOOK_ENABLED")
+    webhook_share_loop_interval_s: int = Field(default=100, alias="WEBHOOK_SHARE_LOOP_INTERVAL_S")
+    webhook_share_batch_size: int = Field(default=25, alias="WEBHOOK_SHARE_BATCH_SIZE")
+    webhook_timeout_s: int = Field(default=30, alias="WEBHOOK_TIMEOUT_S")
 
     @property
     def cors_origins(self) -> List[str]:

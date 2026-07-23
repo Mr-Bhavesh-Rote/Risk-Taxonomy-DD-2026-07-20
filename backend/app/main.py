@@ -22,6 +22,8 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     validate_required(settings, REQUIRED_FOR_SERVER)  # fail fast on missing keys
     register_templates()  # idempotent Langfuse prompt registration (no-op if disabled)
+    from app.background.share_loop import start_share_loop
+    start_share_loop()  # daemon thread — no-op if WEBHOOK_ENABLED=false
     yield
 
 

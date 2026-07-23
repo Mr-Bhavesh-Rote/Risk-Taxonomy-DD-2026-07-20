@@ -44,6 +44,9 @@ async def create_run(
         max_research_agents=req.max_research_agents,
         model_config_json=req.model_config_.model_dump(),
         created_by=uuid.UUID(user["sub"]) if user.get("sub") else None,
+        webhook_url=req.webhook_url or None,
+        client_unique_id=req.client_unique_id or None,
+        webhook_status="pending",
     )
     db.add(run)
     await db.flush()
@@ -245,11 +248,17 @@ async def approve_plan(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _u
 
 @router.post("/{run_id}/cancel")
 async def cancel_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=Depends(require_role("analyst"))) -> dict:
+    from datetime import datetime, timezone
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    # Signal the worker (if alive) AND write cancelled status to DB immediately
+    # so the UI updates even when the worker is dead/crashed.
     request_cancel(str(run_id))
-    return {"run_id": str(run_id), "status": "cancelling"}
+    run.status = "cancelled"
+    run.finished_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"run_id": str(run_id), "status": "cancelled"}
 
 
 @router.post("/{run_id}/resume")

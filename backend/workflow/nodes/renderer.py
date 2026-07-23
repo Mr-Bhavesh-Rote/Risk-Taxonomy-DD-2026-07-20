@@ -89,10 +89,39 @@ def renderer_node(state: Dict[str, Any], config: Dict[str, Any] | None = None) -
     # sources bloat the references list and confuse reviewers.
     # Also flag sources where scraper failed to retrieve content.
     sources_full = {s["id"]: s for s in sources}  # includes content field
+
+    # Detect root/homepage URLs: path is empty, "/", or just a trailing slash with no
+    # meaningful segments. These are database portals or failed URL resolutions where the
+    # agent cited a domain root instead of a specific article — useless as references.
+    def _is_homepage(url: str) -> bool:
+        try:
+            from urllib.parse import urlparse
+            p = urlparse(url)
+            return p.path.strip("/") == ""
+        except Exception:
+            return False
+
+    homepage_ids: set = {s.get("id") for s in wire_sources if _is_homepage(s.get("url", ""))}
+
+    # Re-strip citations that point to homepage URLs from section bodies.
+    if homepage_ids:
+        def _strip_homepage_cites(body: str) -> str:
+            def _repl(m: re.Match) -> str:
+                return "" if int(m.group(1)) in homepage_ids else m.group(0)
+            return cite_re.sub(_repl, body or "")
+        for sec in sections:
+            sec["body_markdown"] = _strip_homepage_cites(sec.get("body_markdown", "") or "")
+            ids = sorted({int(x) for x in cite_re.findall(sec.get("body_markdown", "") or "")})
+            sec["citations"] = ids
+        # Rebuild the full cited-id set after stripping homepage cites.
+        all_cited_ids = {cid for sec in sections for cid in sec.get("citations", [])}
+
     final_sources = []
     for s in wire_sources:
         if s.get("id") not in all_cited_ids:
             continue
+        if s.get("id") in homepage_ids:
+            continue  # already stripped from body; exclude from references too
         full = sources_full.get(s["id"], {})
         has_content = bool((full.get("content") or "").strip())
         enriched = dict(s)
@@ -177,7 +206,7 @@ def _final_markdown(report: Dict[str, Any]) -> str:
 
     lines.append("## References")
     for s in report.get("sources", []):
-        tag = " ⚠️ LINK UNAVAILABLE" if s.get("unreachable") else ""
+        tag = " ⚠️ CONTENT NOT RETRIEVED" if s.get("unreachable") else ""
         lines.append(f"[{s['id']}] [{s.get('title') or s['url']}]({s['url']}){tag}")
     return "\n".join(lines)
 
