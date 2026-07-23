@@ -46,6 +46,9 @@ class RunRequest(BaseModel):
     # swarm from the task. max_research_agents caps the AI swarm (None = system default).
     planning_mode: PlanningMode = "template"
     max_research_agents: Optional[int] = Field(default=5, ge=1, le=16)
+    # Webhook delivery — optional; set at run-creation time by API clients.
+    webhook_url: Optional[str] = None
+    client_unique_id: Optional[str] = None
 
     @field_validator("planning_mode", mode="before")
     @classmethod

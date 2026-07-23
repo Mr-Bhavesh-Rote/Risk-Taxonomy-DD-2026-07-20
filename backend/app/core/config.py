@@ -84,6 +84,23 @@ class Settings(BaseSettings):
         default="file:///var/deepdd/exports", alias="EXPORT_STORAGE_URI"
     )
 
+    # --- S3 report storage ---
+    s3_bucket: str = Field(default="", alias="S3_BUCKET")
+    s3_region: str = Field(default="us-east-1", alias="S3_REGION")
+    s3_folder: str = Field(default="deep_dd_reports", alias="S3_FOLDER")
+    s3_sse: str = Field(default="AES256", alias="S3_SSE")                        # server-side encryption
+    s3_presigned_expiry: int = Field(default=604800, alias="S3_PRESIGNED_EXPIRY") # 7 days
+    s3_upload_reports: bool = Field(default=False, alias="S3_UPLOAD_REPORTS")     # enable S3 upload
+    # AWS credentials — leave empty to use IAM role / env AWS_* vars
+    aws_access_key_id: str = Field(default="", alias="AWS_ACCESS_KEY_ID")
+    aws_secret_access_key: str = Field(default="", alias="AWS_SECRET_ACCESS_KEY")
+
+    # --- Webhook delivery ---
+    webhook_enabled: bool = Field(default=True, alias="WEBHOOK_ENABLED")
+    webhook_share_loop_interval_s: int = Field(default=100, alias="WEBHOOK_SHARE_LOOP_INTERVAL_S")
+    webhook_share_batch_size: int = Field(default=25, alias="WEBHOOK_SHARE_BATCH_SIZE")
+    webhook_timeout_s: int = Field(default=30, alias="WEBHOOK_TIMEOUT_S")
+
     @property
     def cors_origins(self) -> List[str]:
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]

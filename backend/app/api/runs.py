@@ -44,6 +44,9 @@ async def create_run(
         max_research_agents=req.max_research_agents,
         model_config_json=req.model_config_.model_dump(),
         created_by=uuid.UUID(user["sub"]) if user.get("sub") else None,
+        webhook_url=req.webhook_url or None,
+        client_unique_id=req.client_unique_id or None,
+        webhook_status="pending",
     )
     db.add(run)
     await db.flush()

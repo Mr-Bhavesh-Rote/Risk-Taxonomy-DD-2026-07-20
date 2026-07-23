@@ -61,6 +61,11 @@ class Run(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)  # human-approval gate (§10)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Webhook delivery fields — set by the API client at run creation time.
+    webhook_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    client_unique_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Webhook delivery status: pending → sharing → shared | failed
+    webhook_status: Mapped[str] = mapped_column(String(20), default="pending")
 
     plan = relationship("WorkflowPlanRow", back_populates="run", uselist=False, cascade="all, delete-orphan")
     agents = relationship("RunAgent", back_populates="run", cascade="all, delete-orphan")
@@ -156,3 +161,23 @@ class Upload(Base):
     storage_path: Mapped[str] = mapped_column(Text)
     content_type: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RunArtifact(Base):
+    """Tracks every file uploaded to S3 for a run.
+    One row per artifact_type per run — upserted on run completion.
+    Mirrors the 'artifacts' table pattern from report_query_service_base_v3.
+    """
+    __tablename__ = "run_artifacts"
+    __table_args__ = (
+        UniqueConstraint("run_id", "artifact_type", name="uq_run_artifacts_run_type"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    artifact_type: Mapped[str] = mapped_column(String(64))   # final_report | raw_report | markdown
+    bucket: Mapped[str] = mapped_column(String(255), default="")
+    s3_key: Mapped[str] = mapped_column(Text, default="")    # full S3 object key
+    filename: Mapped[str] = mapped_column(String(512), default="")
+    content_type: Mapped[str] = mapped_column(String(128), default="application/json")
+    size_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

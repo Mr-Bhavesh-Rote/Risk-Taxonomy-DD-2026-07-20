@@ -24,7 +24,7 @@ from app.core.observability import (
     run_trace,
 )
 from app.core.prompts import register_templates
-from app.db.models import FindingRow, Report, Run, RunAgent, SourceRow, WorkflowPlanRow
+from app.db.models import FindingRow, Report, Run, RunAgent, RunArtifact, SourceRow, WorkflowPlanRow
 from app.db.session import sync_session
 from workflow.graph import build_graph, initial_state
 from workflow.nodes.renderer import render_markdown
@@ -381,7 +381,17 @@ def _persist_outputs(run_id: str, state: Dict[str, Any], *, status: str, error: 
         run.error = error[:4000] if error else None
         run.cost_usd = float(state.get("cost_usd", 0.0))
         run.finished_at = datetime.now(timezone.utc)
+
+        # Mark run as ready_to_share so the webhook share loop picks it up.
+        # Only set when the run finished successfully and has a webhook_url.
+        if status == "done" and run.webhook_url:
+            run.webhook_status = "pending"
+
         db.commit()
+
+    # Upload reports to S3 (best-effort: failure must not block DB persistence).
+    if status in ("done", "needs_review"):
+        _upload_artifacts_to_s3(run_id, subject, final, raw)
 
 
 def _set_trace_link(run_id: str, url: str) -> None:
@@ -409,3 +419,42 @@ def _as_uuid(run_id: str):
     import uuid
 
     return run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id))
+
+
+def _upload_artifacts_to_s3(run_id: str, subject: str, final: dict, raw: dict) -> None:
+    """Upload final and raw reports to S3. Best-effort — errors are logged, not raised."""
+    settings = get_settings()
+    if not settings.s3_upload_reports:
+        return
+    rid = _as_uuid(run_id)
+    for artifact_type, report_data in [("final_report", final), ("raw_report", raw)]:
+        if not report_data:
+            continue
+        try:
+            from app.core.storage import upload_report_to_s3
+            bucket, key, filename, size = upload_report_to_s3(run_id, subject, report_data, artifact_type)
+            with sync_session() as db:
+                existing = db.execute(
+                    select(RunArtifact).where(
+                        RunArtifact.run_id == rid,
+                        RunArtifact.artifact_type == artifact_type,
+                    )
+                ).scalar_one_or_none()
+                if existing:
+                    existing.bucket = bucket
+                    existing.s3_key = key
+                    existing.filename = filename
+                    existing.size_bytes = size
+                else:
+                    db.add(RunArtifact(
+                        run_id=rid,
+                        artifact_type=artifact_type,
+                        bucket=bucket,
+                        s3_key=key,
+                        filename=filename,
+                        size_bytes=size,
+                    ))
+                db.commit()
+            print(f"[run {run_id}] uploaded {artifact_type} to s3://{bucket}/{key}", flush=True)
+        except Exception as e:
+            print(f"[run {run_id}] S3 upload failed for {artifact_type}: {e}", flush=True)
