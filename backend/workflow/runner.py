@@ -391,7 +391,7 @@ def _persist_outputs(run_id: str, state: Dict[str, Any], *, status: str, error: 
 
     # Upload reports to S3 (best-effort: failure must not block DB persistence).
     if status in ("done", "needs_review"):
-        _upload_artifacts_to_s3(run_id, subject, final, raw)
+        _upload_artifacts_to_s3(run_id, state.get("subject", ""), final, raw)
 
 
 def _set_trace_link(run_id: str, url: str) -> None:
