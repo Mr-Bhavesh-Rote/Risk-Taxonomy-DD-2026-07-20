@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import current_user, require_role
 from app.core.config import get_settings
 from app.core.events import heartbeat_age, request_cancel, subscribe_events
-from app.db.models import Export, Report, Run, RunAgent, SourceRow, WorkflowPlanRow
+from app.db.models import Export, Report, Run, RunAgent, RunArtifact, SourceRow, WorkflowPlanRow
 from app.db.session import get_db
 from app.schemas.contracts import RunRequest, TaskRefineRequest, TaskRefineResponse, WorkflowPlan
 from workflow.config_loader import ConfigError, load_plan_for_subject, normalize_plan
@@ -395,6 +395,161 @@ async def stream(run_id: uuid.UUID, token: str = Query(default="")):
     from sse_starlette.sse import EventSourceResponse
 
     return EventSourceResponse(event_gen())
+
+
+# --------------------------------------------------------------------------------------
+# Artifacts — S3 storage endpoints
+# --------------------------------------------------------------------------------------
+
+@router.get("/{run_id}/artifacts")
+async def list_artifacts(
+    run_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(current_user),
+) -> list:
+    """List all S3 artifacts for a run (final_report, raw_report, etc.)."""
+    run = await db.get(Run, run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    rows = (await db.execute(
+        select(RunArtifact).where(RunArtifact.run_id == run_id)
+    )).scalars().all()
+    return [
+        {
+            "artifact_type": r.artifact_type,
+            "bucket": r.bucket,
+            "s3_key": r.s3_key,
+            "filename": r.filename,
+            "content_type": r.content_type,
+            "size_bytes": r.size_bytes,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/{run_id}/artifacts/presign")
+async def presign_artifact(
+    run_id: uuid.UUID,
+    artifact_type: str = Query("final_report", description="final_report | raw_report | markdown"),
+    expiry: int = Query(None, description="Presigned URL expiry in seconds (default: S3_PRESIGNED_EXPIRY)"),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(current_user),
+) -> dict:
+    """Generate a presigned S3 URL for a specific artifact."""
+    run = await db.get(Run, run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    artifact = (await db.execute(
+        select(RunArtifact).where(
+            RunArtifact.run_id == run_id,
+            RunArtifact.artifact_type == artifact_type,
+        )
+    )).scalar_one_or_none()
+    if not artifact or not artifact.s3_key:
+        raise HTTPException(404, f"Artifact '{artifact_type}' not found or not yet uploaded to S3")
+
+    settings = get_settings()
+    expiry_seconds = expiry or settings.s3_presigned_expiry
+    try:
+        import boto3
+        s3 = boto3.client(
+            "s3",
+            region_name=settings.s3_region,
+            aws_access_key_id=settings.aws_access_key_id or None,
+            aws_secret_access_key=settings.aws_secret_access_key or None,
+        )
+        url = s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": artifact.bucket, "Key": artifact.s3_key},
+            ExpiresIn=expiry_seconds,
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Could not generate presigned URL: {e}")
+
+    return {
+        "run_id": str(run_id),
+        "artifact_type": artifact_type,
+        "filename": artifact.filename,
+        "presigned_url": url,
+        "expires_in_seconds": expiry_seconds,
+    }
+
+
+@router.get("/reports/list")
+async def list_reports(
+    subject: str = Query(..., description="Subject name to filter by"),
+    subject_type: Optional[str] = Query(None, description="company | individual"),
+    artifact_type: Optional[str] = Query(None, description="final_report | raw_report"),
+    limit: int = Query(10, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(current_user),
+) -> list:
+    """List reports for a given subject, newest first."""
+    stmt = (
+        select(Run, RunArtifact)
+        .join(RunArtifact, RunArtifact.run_id == Run.id, isouter=True)
+        .where(Run.subject.ilike(f"%{subject}%"), Run.status == "done")
+    )
+    if subject_type:
+        stmt = stmt.where(Run.subject_type == subject_type)
+    if artifact_type:
+        stmt = stmt.where(RunArtifact.artifact_type == artifact_type)
+    stmt = stmt.order_by(Run.finished_at.desc()).limit(limit)
+    rows = (await db.execute(stmt)).all()
+    return [
+        {
+            "run_id": str(run.id),
+            "subject": run.subject,
+            "subject_type": run.subject_type,
+            "status": run.status,
+            "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+            "artifact_type": artifact.artifact_type if artifact else None,
+            "s3_key": artifact.s3_key if artifact else None,
+            "filename": artifact.filename if artifact else None,
+            "webhook_status": run.webhook_status,
+            "client_unique_id": run.client_unique_id,
+        }
+        for run, artifact in rows
+    ]
+
+
+@router.get("/reports/latest")
+async def latest_report(
+    subject: str = Query(..., description="Subject name"),
+    subject_type: Optional[str] = Query(None),
+    artifact_type: str = Query("final_report"),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(current_user),
+) -> dict:
+    """Get the most recent completed report for a subject."""
+    stmt = (
+        select(Run, RunArtifact)
+        .join(RunArtifact, RunArtifact.run_id == Run.id, isouter=True)
+        .where(
+            Run.subject.ilike(f"%{subject}%"),
+            Run.status == "done",
+            RunArtifact.artifact_type == artifact_type,
+        )
+    )
+    if subject_type:
+        stmt = stmt.where(Run.subject_type == subject_type)
+    stmt = stmt.order_by(Run.finished_at.desc()).limit(1)
+    row = (await db.execute(stmt)).first()
+    if not row:
+        raise HTTPException(404, f"No completed report found for subject '{subject}'")
+    run, artifact = row
+    return {
+        "run_id": str(run.id),
+        "subject": run.subject,
+        "subject_type": run.subject_type,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "artifact_type": artifact.artifact_type if artifact else None,
+        "s3_key": artifact.s3_key if artifact else None,
+        "filename": artifact.filename if artifact else None,
+        "webhook_status": run.webhook_status,
+        "client_unique_id": run.client_unique_id,
+    }
 
 
 # --------------------------------------------------------------------------------------
