@@ -50,7 +50,9 @@ def build_graph(checkpointer: Optional[Any] = None):
     g.add_conditional_edges("planner", dispatch_overview, ["overview_agent", "entity_extractor"])
     g.add_edge("overview_agent", "entity_extractor")
     # Phase 2 fan-out — adverse/sanctions/pep agents with entity context.
-    g.add_conditional_edges("entity_extractor", dispatch_adverse, ["research_agent"])
+    # If dispatch_adverse returns no agents (all plan agents are overview_ownership),
+    # fall through directly to aggregator so the pipeline always completes.
+    g.add_conditional_edges("entity_extractor", dispatch_adverse, ["research_agent", "aggregator"])
     g.add_edge("research_agent", "aggregator")
     g.add_edge("aggregator", "synthesizer")
     g.add_edge("synthesizer", "verifier")

@@ -107,7 +107,7 @@ def entity_extractor_node(state: Dict[str, Any], config: Dict[str, Any] | None =
     }
 
 
-def dispatch_adverse(state: Dict[str, Any]) -> List[Send]:
+def dispatch_adverse(state: Dict[str, Any]):
     """Phase 2: fan-out all non-overview agents, injecting entity context from overview."""
     from app.core.config import get_settings
 
@@ -128,7 +128,9 @@ def dispatch_adverse(state: Dict[str, Any]) -> List[Send]:
             }))
         if len(sends) >= cap:
             break
-    return sends
+    # If no phase-2 agents (all plan agents are overview_ownership), fall through
+    # to aggregator directly so the pipeline always completes.
+    return sends if sends else "aggregator"
 
 
 # Keep for backwards-compatibility (AI-tailored mode may call this directly).
