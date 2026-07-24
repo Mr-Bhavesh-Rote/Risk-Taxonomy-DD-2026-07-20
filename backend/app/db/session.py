@@ -60,13 +60,18 @@ def _sync_connect_args(url: str) -> dict:
     if sp:
         search_path = sp[0].replace("search_path=", "")
         args["options"] = f"-c search_path={search_path}"
+    # psycopg uses sslmode= not ssl=
+    if qs.get("ssl"):
+        args["sslmode"] = "require"
     return args
 
 
+# Strip params psycopg doesn't accept in the URL: ssl, search_path, server_settings, options
+_SYNC_STRIP = {"ssl", "search_path", "server_settings", "options"}
 _sync_base_url = _sync_url(_settings.database_url).split("?")[0] + (
     "?" + "&".join(
         p for p in _sync_url(_settings.database_url).split("?")[1].split("&")
-        if not p.startswith("search_path") and not p.startswith("server_settings") and not p.startswith("options")
+        if p.split("=")[0] not in _SYNC_STRIP
     ) if "?" in _settings.database_url else ""
 )
 
