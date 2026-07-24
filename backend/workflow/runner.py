@@ -52,8 +52,22 @@ def _checkpointer():
         # Own the connection so it stays open for the whole run (the from_conn_string
         # context manager would close it as soon as it goes out of scope). Autocommit is
         # required by the PostgresSaver.
-        sync_url = settings.database_url.replace("+asyncpg", "").replace("+psycopg", "")
-        conn = psycopg.connect(sync_url, autocommit=True, prepare_threshold=None)
+        # Build a clean psycopg URL: strip driver prefix and unsupported query params.
+        import urllib.parse as _up
+        _raw = settings.database_url.replace("+asyncpg", "").replace("+psycopg", "")
+        _parsed = _up.urlparse(_raw)
+        _STRIP = {"ssl", "search_path", "server_settings", "options"}
+        _qs = "&".join(p for p in (_parsed.query or "").split("&") if p.split("=")[0] not in _STRIP)
+        sync_url = _up.urlunparse(_parsed._replace(query=_qs))
+        # Collect connect_args from stripped params.
+        _qd = _up.parse_qs(_parsed.query)
+        _connect_kw: dict = {"autocommit": True, "prepare_threshold": None}
+        if _qd.get("ssl") or _qd.get("sslmode"):
+            _connect_kw["sslmode"] = "require"
+        _sp = _qd.get("search_path")
+        if _sp:
+            _connect_kw["options"] = f"-c search_path={_sp[0]}"
+        conn = psycopg.connect(sync_url, **_connect_kw)
         saver = PostgresSaver(conn)
         saver.setup()
         return saver, conn
