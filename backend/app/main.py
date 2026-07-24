@@ -29,7 +29,12 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Deep Due-Diligence Research Platform", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Deep Due-Diligence Research Platform",
+        version="1.0.0",
+        lifespan=lifespan,
+        root_path=settings.app_root_path,
+    )
 
     app.add_middleware(
         CORSMiddleware,

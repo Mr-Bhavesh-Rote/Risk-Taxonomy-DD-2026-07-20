@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     aws_access_key_id: str = Field(default="", alias="AWS_ACCESS_KEY_ID")
     aws_secret_access_key: str = Field(default="", alias="AWS_SECRET_ACCESS_KEY")
 
+    # --- App root path (for reverse-proxy prefix, e.g. /dev/v3.0) ---
+    app_root_path: str = Field(default="", alias="APP_ROOT_PATH")
+
     # --- Webhook delivery ---
     webhook_enabled: bool = Field(default=True, alias="WEBHOOK_ENABLED")
     webhook_share_loop_interval_s: int = Field(default=100, alias="WEBHOOK_SHARE_LOOP_INTERVAL_S")
