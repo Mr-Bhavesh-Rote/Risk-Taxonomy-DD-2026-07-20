@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import auth, models, runs, uploads
+from app.ui.viewer import router as ui_router
 from app.core.config import REQUIRED_FOR_SERVER, get_settings, validate_required
 from app.core.prompts import register_templates
 from app.core.ratelimit import RateLimitMiddleware
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(runs.router)
     app.include_router(models.router)
     app.include_router(uploads.router)
+    app.include_router(ui_router)
 
     @app.get("/health")
     async def health() -> dict:
