@@ -56,6 +56,17 @@ def create_app() -> FastAPI:
     async def health() -> dict:
         return {"status": "ok"}
 
+    # ALB health-check routes — the load balancer probes these bare paths before
+    # the root_path prefix is applied. Must return 200 or ALB marks target unhealthy
+    # and returns 502 to clients hitting /dev/v3.0 or /.
+    @app.get("/", include_in_schema=False)
+    @app.get("/healthz", include_in_schema=False)
+    @app.get("/dev/v3.0", include_in_schema=False)
+    @app.get("/dev/v3.0/", include_in_schema=False)
+    @app.get("/dev", include_in_schema=False)
+    async def alb_health() -> dict:
+        return {"status": "ok"}
+
     @app.exception_handler(RuntimeError)
     async def runtime_error_handler(_request, exc: RuntimeError) -> JSONResponse:
         return JSONResponse(status_code=500, content={"error": str(exc)})
