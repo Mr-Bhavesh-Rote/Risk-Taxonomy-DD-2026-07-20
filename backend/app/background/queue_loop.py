@@ -122,7 +122,7 @@ async def _requeue_stuck(stale_s: int) -> None:
         result = await db.execute(text("""
             UPDATE runs
             SET status = 'queued', locked_by = NULL, locked_at = NULL,
-                heartbeat_at = NULL, updated_at = NOW()
+                heartbeat_at = NULL
             WHERE status NOT IN ('queued','done','failed','cancelled','awaiting_plan','needs_review')
               AND heartbeat_at IS NOT NULL
               AND heartbeat_at < NOW() - (:stale * INTERVAL '1 second')
@@ -150,8 +150,7 @@ async def _claim_run(worker: str) -> dict | None:
                 locked_by = :worker,
                 locked_at = NOW(),
                 heartbeat_at = NOW(),
-                attempts = attempts + 1,
-                updated_at = NOW()
+                attempts = attempts + 1
             FROM candidate c WHERE r.id = c.id
             RETURNING r.id, r.attempts
         """), {"worker": worker})).fetchall()
@@ -164,7 +163,7 @@ async def _claim_run(worker: str) -> dict | None:
 async def _heartbeat_run(run_id: str, worker: str) -> None:
     async with AsyncSessionLocal() as db:
         await db.execute(text("""
-            UPDATE runs SET heartbeat_at = NOW(), updated_at = NOW()
+            UPDATE runs SET heartbeat_at = NOW()
             WHERE id = :rid AND locked_by = :worker
         """), {"rid": run_id, "worker": worker})
         await db.commit()
@@ -181,18 +180,15 @@ async def _mark_run_failed(run_id: str, worker: str, error: str, attempts: int) 
 
     async with AsyncSessionLocal() as db:
         if next_status == "queued" and run_after:
-            # Re-queue with backoff: reset locked_by so it's picked up after delay
             await db.execute(text("""
                 UPDATE runs SET status = 'queued', error = :err,
-                    locked_by = NULL, locked_at = NULL, heartbeat_at = NULL,
-                    updated_at = NOW()
+                    locked_by = NULL, locked_at = NULL, heartbeat_at = NULL
                 WHERE id = :rid AND locked_by = :worker
             """), {"rid": run_id, "worker": worker, "err": error})
         else:
             await db.execute(text("""
                 UPDATE runs SET status = 'failed', error = :err,
-                    locked_by = NULL, locked_at = NULL, heartbeat_at = NULL,
-                    updated_at = NOW()
+                    locked_by = NULL, locked_at = NULL, heartbeat_at = NULL
                 WHERE id = :rid AND locked_by = :worker
             """), {"rid": run_id, "worker": worker, "err": error})
         await db.commit()
