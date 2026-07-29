@@ -21,20 +21,23 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "queue_slots",
-        sa.Column("slot_id", sa.Integer(), primary_key=True),
-        sa.Column("locked_by", sa.String(255), nullable=True),
-        sa.Column("locked_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
-    )
+    # Use IF NOT EXISTS so the migration is safe to run even if the table
+    # was already created manually on the server.
+    op.execute("""
+        CREATE TABLE IF NOT EXISTS queue_slots (
+            slot_id SERIAL PRIMARY KEY,
+            locked_by VARCHAR(255),
+            locked_at TIMESTAMP WITH TIME ZONE,
+            heartbeat_at TIMESTAMP WITH TIME ZONE
+        )
+    """)
 
-    # Add worker tracking columns to runs so the loop can heartbeat and
-    # requeue stuck jobs (runs where the worker died mid-flight).
-    op.add_column("runs", sa.Column("locked_by", sa.String(255), nullable=True))
-    op.add_column("runs", sa.Column("locked_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("runs", sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("runs", sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"))
+    # Add worker tracking columns to runs — each is guarded so re-running
+    # on a DB that already has the column doesn't fail.
+    op.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS locked_by VARCHAR(255)")
+    op.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS locked_at TIMESTAMP WITH TIME ZONE")
+    op.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP WITH TIME ZONE")
+    op.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0")
 
 
 def downgrade() -> None:
