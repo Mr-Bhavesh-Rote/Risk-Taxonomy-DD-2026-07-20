@@ -256,9 +256,10 @@ async def run_queue_loop(stop_event: asyncio.Event) -> None:
     job_timeout_s = settings.queue_job_timeout_s
     worker = _worker_id()
 
-    logger.info(
-        "queue_loop: starting (tick=%.0fs, max_concurrent=%d, timeout=%ds) worker=%s",
-        interval, max_concurrent, job_timeout_s, worker,
+    print(
+        f"[queue_loop] starting (tick={interval:.0f}s, max_concurrent={max_concurrent}, "
+        f"timeout={job_timeout_s}s) worker={worker}",
+        flush=True,
     )
 
     if settings.queue_auto_seed_slots:
@@ -304,4 +305,4 @@ async def run_queue_loop(stop_event: asyncio.Event) -> None:
         except asyncio.CancelledError:
             break
 
-    logger.info("queue_loop: stopped")
+    print("[queue_loop] stopped", flush=True)
