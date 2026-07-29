@@ -18,7 +18,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", _sync_url(get_settings().database_url))
+# configparser interprets % as interpolation syntax — escape to %% so passwords
+# containing URL-encoded chars (e.g. %3E) don't raise ValueError.
+_db_url = _sync_url(get_settings().database_url).replace("%", "%%")
+config.set_main_option("sqlalchemy.url", _db_url)
 target_metadata = Base.metadata
 
 
