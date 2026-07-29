@@ -12,16 +12,36 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
 from app.db.models import Base
-from app.db.session import _sync_url
+from app.db.session import _sync_url, _SYNC_STRIP
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# configparser interprets % as interpolation syntax — escape to %% so passwords
-# containing URL-encoded chars (e.g. %3E) don't raise ValueError.
-_db_url = _sync_url(get_settings().database_url).replace("%", "%%")
-config.set_main_option("sqlalchemy.url", _db_url)
+# Build a clean psycopg URL: strip params psycopg rejects (ssl, search_path,
+# server_settings, options) and replace ssl=require with sslmode=require.
+# Also escape % to %% so configparser doesn't treat URL-encoded password
+# chars as interpolation syntax.
+def _alembic_url(raw: str) -> str:
+    base = _sync_url(raw)
+    if "?" not in base:
+        return base.replace("%", "%%")
+    host, qs = base.split("?", 1)
+    kept = []
+    has_ssl = False
+    for part in qs.split("&"):
+        key = part.split("=")[0]
+        if key in _SYNC_STRIP:
+            if key == "ssl":
+                has_ssl = True
+        else:
+            kept.append(part)
+    if has_ssl:
+        kept.append("sslmode=require")
+    result = host + ("?" + "&".join(kept) if kept else "")
+    return result.replace("%", "%%")
+
+config.set_main_option("sqlalchemy.url", _alembic_url(get_settings().database_url))
 target_metadata = Base.metadata
 
 
