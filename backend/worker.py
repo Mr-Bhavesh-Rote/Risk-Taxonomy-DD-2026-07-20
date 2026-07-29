@@ -1,78 +1,73 @@
-"""Task-queue worker entrypoint (§3 Jobs, §13.4).
+"""Research pipeline entrypoint.
 
-Runs execute out-of-band from the HTTP request via RQ + Redis. `enqueue_run` is called by
-the API; `run_job` is the function the worker executes.
+The Postgres queue_loop (app/background/queue_loop.py) now drives job
+execution — no Redis or RQ worker process required. This file is kept as
+a convenience shim for:
 
-Start a worker with:
-  rq worker deepdd --url $REDIS_URL
+  - Manual one-shot run:  python worker.py <run_id>
+  - Reconciling orphaned runs on startup (run from queue_loop directly)
+  - Local debugging without the full server
+
+The `enqueue_run` and `get_queue` functions still exist so any scripts
+that import them don't break, but they are no-ops — the queue_loop
+handles scheduling via Postgres.
 """
 from __future__ import annotations
 
-import os
-import platform
 import sys
 from pathlib import Path
 
-# macOS aborts (signal 6) when an Objective-C runtime initialized in the parent is used
-# after fork(). Set this before anything forks so the RQ work-horse survives.
-os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from redis import Redis
-from rq import Queue
-
-from app.core.config import get_settings
-
-QUEUE_NAME = "deepdd"
-
-
-def get_queue() -> Queue:
-    settings = get_settings()
-    return Queue(QUEUE_NAME, connection=Redis.from_url(settings.redis_url))
 
 
 def run_job(run_id: str) -> None:
-    """Executed inside the RQ worker process."""
+    """Execute the research pipeline for a run."""
     from workflow.runner import execute_run
-
     execute_run(run_id)
 
 
-def enqueue_run(run_id: str) -> str:
-    """Called by the API to schedule a run; returns the job id."""
-    q = get_queue()
-    job = q.enqueue(run_job, run_id, job_timeout=3600, result_ttl=86400)
-    return job.id
+# ---------------------------------------------------------------------------
+# Shims kept for backward compatibility — queue_loop handles real scheduling
+# ---------------------------------------------------------------------------
+
+def get_queue():
+    return None
+
+
+def enqueue_run(run_id: str) -> None:
+    """No-op: the Postgres queue_loop picks up queued runs automatically."""
+    pass
+
+
+def reconcile_orphaned_runs() -> None:
+    """Mark runs that were in-flight when the server restarted as failed
+    so analysts can resume them. Called once at queue_loop startup."""
+    from app.db.session import sync_session
+    from app.db.models import Run
+    from sqlalchemy import select
+    from datetime import datetime, timezone
+
+    with sync_session() as db:
+        stuck = db.execute(
+            select(Run).where(
+                Run.status.notin_(["queued", "done", "failed", "cancelled", "awaiting_plan", "needs_review"]),
+                Run.finished_at.is_(None),
+            )
+        ).scalars().all()
+        for run in stuck:
+            run.status = "failed"
+            run.error = "Server restarted while run was in progress. Use /resume to retry."
+            run.locked_by = None
+            run.locked_at = None
+            run.heartbeat_at = None
+        if stuck:
+            db.commit()
+            print(f"[worker] reconciled {len(stuck)} orphaned run(s)", flush=True)
 
 
 if __name__ == "__main__":
-    # Allow `python worker.py` to start an RQ worker directly.
-    # On macOS, use SimpleWorker (runs jobs in-process, no fork) to avoid the
-    # Objective-C-after-fork abort. Override with DEEPDD_WORKER_CLASS=fork.
-    from rq import SimpleWorker, Worker
-
-    settings = get_settings()
-    conn = Redis.from_url(settings.redis_url)
-
-    # Recover runs that were mid-flight when a previous worker died (network failure /
-    # crash): mark them failed so they can be resumed, instead of hanging forever.
-    # A Redis lock ensures only ONE worker reconciles at startup (when running a pool of
-    # workers for parallel runs), so it can't race another worker's in-flight job.
-    try:
-        if conn.set("deepdd:reconcile:lock", "1", nx=True, ex=20):
-            from workflow.runner import reconcile_orphaned_runs
-
-            reconcile_orphaned_runs()
-    except Exception as e:  # noqa: BLE001
-        print(f"[worker] reconcile skipped: {e}")
-
-    force = os.getenv("DEEPDD_WORKER_CLASS", "").lower()
-    if force == "fork":
-        worker_cls = Worker
-    elif force == "simple" or platform.system() == "Darwin":
-        worker_cls = SimpleWorker
-    else:
-        worker_cls = Worker
-    print(f"[worker] starting {worker_cls.__name__} on queue '{QUEUE_NAME}'")
-    worker_cls([QUEUE_NAME], connection=conn).work(with_scheduler=True)
+    # Allow `python worker.py <run_id>` for manual one-shot execution.
+    if len(sys.argv) != 2:
+        print("Usage: python worker.py <run_id>")
+        sys.exit(1)
+    run_job(sys.argv[1])

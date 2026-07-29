@@ -78,10 +78,7 @@ async def create_run(
     if gated:
         return {"run_id": str(run.id), "status": "awaiting_plan"}
 
-    # Enqueue out-of-band job (deferred import avoids a hard redis dep at import time).
-    from worker import enqueue_run
-
-    enqueue_run(str(run.id))
+    # Run is already status='queued' in DB — the Postgres queue_loop picks it up.
     return {"run_id": str(run.id), "status": "queued"}
 
 
@@ -240,9 +237,7 @@ async def approve_plan(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _u
     run.status = "queued"
     await db.commit()
 
-    from worker import enqueue_run
-
-    enqueue_run(str(run_id))
+    # queue_loop will pick this up on the next tick
     return {"run_id": str(run_id), "status": "queued"}
 
 
@@ -271,11 +266,12 @@ async def resume_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _use
         raise HTTPException(409, "Only failed or cancelled runs can be resumed")
     run.status = "queued"
     run.error = None
+    run.locked_by = None
+    run.locked_at = None
+    run.heartbeat_at = None
     await db.commit()
 
-    from worker import enqueue_run
-
-    enqueue_run(str(run_id))
+    # queue_loop will pick this up on the next tick
     return {"run_id": str(run_id), "status": "queued"}
 
 

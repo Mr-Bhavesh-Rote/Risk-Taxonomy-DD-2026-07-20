@@ -67,6 +67,12 @@ class Run(Base):
     # Webhook delivery status: pending → sharing → shared | failed
     webhook_status: Mapped[str] = mapped_column(String(20), default="pending")
 
+    # Queue worker tracking (added by migration 0003_queue_slots)
+    locked_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+
     plan = relationship("WorkflowPlanRow", back_populates="run", uselist=False, cascade="all, delete-orphan")
     agents = relationship("RunAgent", back_populates="run", cascade="all, delete-orphan")
     sources = relationship("SourceRow", back_populates="run", cascade="all, delete-orphan")
@@ -161,6 +167,20 @@ class Upload(Base):
     storage_path: Mapped[str] = mapped_column(Text)
     content_type: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class QueueSlot(Base):
+    """Fixed-size concurrency semaphore for the Postgres queue.
+
+    N rows = N max parallel research runs. The queue_loop claims rows with
+    FOR UPDATE SKIP LOCKED before picking a job, and releases them when done.
+    Seeded automatically at startup by queue_loop if the table is empty.
+    """
+    __tablename__ = "queue_slots"
+    slot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    locked_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RunArtifact(Base):

@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     webhook_share_batch_size: int = Field(default=25, alias="WEBHOOK_SHARE_BATCH_SIZE")
     webhook_timeout_s: int = Field(default=30, alias="WEBHOOK_TIMEOUT_S")
 
+    # --- Postgres queue (replaces Redis/RQ) ---
+    queue_enabled: bool = Field(default=True, alias="QUEUE_ENABLED")
+    queue_loop_interval_s: float = Field(default=30.0, alias="QUEUE_LOOP_INTERVAL_S")
+    queue_max_concurrent: int = Field(default=3, alias="QUEUE_MAX_CONCURRENT")
+    queue_job_timeout_s: int = Field(default=3600, alias="QUEUE_JOB_TIMEOUT_S")
+    queue_max_attempts: int = Field(default=2, alias="QUEUE_MAX_ATTEMPTS")
+    queue_auto_seed_slots: bool = Field(default=True, alias="QUEUE_AUTO_SEED_SLOTS")
+
     @property
     def cors_origins(self) -> List[str]:
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]

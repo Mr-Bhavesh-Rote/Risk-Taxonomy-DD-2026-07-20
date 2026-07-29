@@ -5,8 +5,10 @@ templates; mounts all routers; configures CORS for the Vite frontend.
 """
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
+import json
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -25,7 +27,24 @@ async def lifespan(app: FastAPI):
     register_templates()  # idempotent Langfuse prompt registration (no-op if disabled)
     from app.background.share_loop import start_share_loop
     start_share_loop()  # daemon thread — no-op if WEBHOOK_ENABLED=false
+
+    # Postgres queue loop — replaces Redis/RQ worker process
+    _queue_stop: asyncio.Event | None = None
+    _queue_task: asyncio.Task | None = None
+    if settings.queue_enabled:
+        from app.background.queue_loop import run_queue_loop
+        _queue_stop = asyncio.Event()
+        _queue_task = asyncio.create_task(run_queue_loop(_queue_stop), name="queue_loop")
+
     yield
+
+    if _queue_stop is not None:
+        _queue_stop.set()
+    if _queue_task is not None:
+        try:
+            await asyncio.wait_for(_queue_task, timeout=5)
+        except Exception:
+            pass
 
 
 def create_app() -> FastAPI:
@@ -64,6 +83,7 @@ def create_app() -> FastAPI:
     @app.get("/dev/v3.0", include_in_schema=False)
     @app.get("/dev/v3.0/", include_in_schema=False)
     @app.get("/dev", include_in_schema=False)
+    @app.get("/dev/", include_in_schema=False)
     async def alb_health() -> dict:
         return {"status": "ok"}
 
@@ -74,4 +94,29 @@ def create_app() -> FastAPI:
     return app
 
 
-app = create_app()
+_fastapi_app = create_app()
+
+# ALB health-check wrapper — intercepts bare paths that the ALB probes BEFORE
+# the FastAPI root_path prefix is stripped. Without this, FastAPI 307-redirects
+# or 404s these paths, causing the ALB to mark the target unhealthy → 502.
+_ALB_HEALTH_PATHS = {"/", "/healthz", "/dev", "/dev/", "/dev/v3.0", "/dev/v3.0/"}
+_HEALTH_BODY = json.dumps({"status": "ok"}).encode()
+
+
+class _ALBHealthWrapper:
+    """Thin ASGI wrapper that returns 200 for ALB health-check paths."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") in _ALB_HEALTH_PATHS:
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [[b"content-type", b"application/json"],
+                                    [b"content-length", str(len(_HEALTH_BODY)).encode()]]})
+            await send({"type": "http.response.body", "body": _HEALTH_BODY})
+            return
+        await self._inner(scope, receive, send)
+
+
+app = _ALBHealthWrapper(_fastapi_app)
