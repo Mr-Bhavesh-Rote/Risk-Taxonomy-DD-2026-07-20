@@ -11,13 +11,14 @@ from contextlib import asynccontextmanager
 import json
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.api import auth, models, runs, uploads
 from app.ui.viewer import router as ui_router
 from app.core.config import REQUIRED_FOR_SERVER, get_settings, validate_required
 from app.core.prompts import register_templates
 from app.core.ratelimit import RateLimitMiddleware
+from app.core.security import decode_token
 
 
 @asynccontextmanager
@@ -102,20 +103,49 @@ _fastapi_app = create_app()
 _ALB_HEALTH_PATHS = {"/", "/healthz", "/dev", "/dev/", "/dev/v3.0", "/dev/v3.0/"}
 _HEALTH_BODY = json.dumps({"status": "ok"}).encode()
 
+_DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"}
+_401_BODY = json.dumps({"detail": "Authentication Failed, Please Contact your administrator"}).encode()
+_403_BODY = json.dumps({"detail": "Authentication Failed, Please Contact your administrator"}).encode()
+
 
 class _ALBHealthWrapper:
-    """Thin ASGI wrapper that returns 200 for ALB health-check paths."""
+    """Thin ASGI wrapper: handles ALB health-check paths and gates /docs behind JWT."""
 
     def __init__(self, inner):
         self._inner = inner
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope.get("path") in _ALB_HEALTH_PATHS:
+        if scope["type"] != "http":
+            await self._inner(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        if path in _ALB_HEALTH_PATHS:
             await send({"type": "http.response.start", "status": 200,
                         "headers": [[b"content-type", b"application/json"],
                                     [b"content-length", str(len(_HEALTH_BODY)).encode()]]})
             await send({"type": "http.response.body", "body": _HEALTH_BODY})
             return
+
+        if path in _DOCS_PATHS:
+            headers = dict(scope.get("headers", []))
+            auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="ignore")
+            if not auth_header.lower().startswith("bearer "):
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [[b"content-type", b"application/json"],
+                                        [b"content-length", str(len(_401_BODY)).encode()],
+                                        [b"www-authenticate", b"Bearer"]]})
+                await send({"type": "http.response.body", "body": _401_BODY})
+                return
+            token = auth_header.split(" ", 1)[1].strip()
+            if not decode_token(token):
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [[b"content-type", b"application/json"],
+                                        [b"content-length", str(len(_403_BODY)).encode()]]})
+                await send({"type": "http.response.body", "body": _403_BODY})
+                return
+
         await self._inner(scope, receive, send)
 
 

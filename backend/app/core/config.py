@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     cors_allowed_origins: str = Field(
         default="http://localhost:5173", alias="CORS_ALLOWED_ORIGINS"
     )
+    # When false (default for production), POST /api/auth/register is disabled.
+    # Set to true only in local dev. New users must be created by an admin via
+    # POST /api/auth/users.
+    registration_enabled: bool = Field(default=False, alias="REGISTRATION_ENABLED")
 
     # --- Storage (exports) ---
     export_storage_uri: str = Field(

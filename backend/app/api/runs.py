@@ -26,6 +26,16 @@ from workflow.config_loader import ConfigError, load_plan_for_subject, normalize
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
+def _assert_run_access(run: Run, user: dict) -> None:
+    """Raise 403 if a non-admin user tries to access a run they didn't create."""
+    if run is None:
+        return  # caller handles 404 separately
+    if user.get("role") == "admin":
+        return
+    if run.created_by is None or str(run.created_by) != user.get("sub"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied to this run")
+
+
 # --------------------------------------------------------------------------------------
 # Create / list / get
 # --------------------------------------------------------------------------------------
@@ -149,6 +159,9 @@ async def list_runs(
     _user=Depends(current_user),
 ) -> dict:
     stmt = select(Run)
+    # Tenant isolation: non-admins only see runs they created.
+    if _user.get("role") != "admin":
+        stmt = stmt.where(Run.created_by == uuid.UUID(_user["sub"]))
     if subject_type:
         stmt = stmt.where(Run.subject_type == subject_type)
     if status_filter:
@@ -168,6 +181,7 @@ async def get_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=D
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     coverage = await _coverage_for(db, run_id)
     final = (await db.execute(select(Report).where(Report.run_id == run_id, Report.kind == "final"))).scalar_one_or_none()
     summary = _run_summary(run, coverage)
@@ -187,6 +201,10 @@ async def get_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=D
 # --------------------------------------------------------------------------------------
 @router.get("/{run_id}/plan")
 async def get_plan(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=Depends(current_user)) -> dict:
+    run = await db.get(Run, run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     row = (await db.execute(select(WorkflowPlanRow).where(WorkflowPlanRow.run_id == run_id))).scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Plan not found")
@@ -203,6 +221,7 @@ async def update_plan(
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     if run.status not in ("queued", "planning", "awaiting_plan"):
         raise HTTPException(409, "Plan can only be edited before research starts")
     try:
@@ -228,6 +247,7 @@ async def approve_plan(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _u
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     if run.status != "awaiting_plan":
         raise HTTPException(409, "This run is not awaiting plan approval")
     row = (await db.execute(select(WorkflowPlanRow).where(WorkflowPlanRow.run_id == run_id))).scalar_one_or_none()
@@ -247,6 +267,7 @@ async def cancel_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _use
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     # Signal the worker (if alive) AND write cancelled status to DB immediately
     # so the UI updates even when the worker is dead/crashed.
     request_cancel(str(run_id))
@@ -262,6 +283,7 @@ async def resume_run(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _use
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     if run.status not in ("failed", "cancelled"):
         raise HTTPException(409, "Only failed or cancelled runs can be resumed")
     run.status = "queued"
@@ -281,6 +303,7 @@ async def mark_reviewed(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     run.reviewed = True
     # A needs_review run that a human has reviewed is treated as approved/done.
     if run.status == "needs_review":
@@ -294,12 +317,12 @@ async def mark_reviewed(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _
 # --------------------------------------------------------------------------------------
 @router.get("/{run_id}/raw")
 async def get_raw(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=Depends(current_user)) -> dict:
-    return await _report_json(db, run_id, "raw")
+    return await _report_json(db, run_id, "raw", _user)
 
 
 @router.get("/{run_id}/final")
 async def get_final(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=Depends(current_user)) -> dict:
-    return await _report_json(db, run_id, "final")
+    return await _report_json(db, run_id, "final", _user)
 
 
 @router.get("/{run_id}/trace")
@@ -307,6 +330,7 @@ async def get_trace(run_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     return {"trace_url": run.langfuse_trace_id or get_settings().langfuse_host}
 
 
@@ -324,6 +348,7 @@ async def export_report(
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     if run.status not in ("done", "needs_review"):
         raise HTTPException(409, "Export available only after the run is finished")
 
@@ -375,12 +400,18 @@ async def export_report(
 # SSE stream
 # --------------------------------------------------------------------------------------
 @router.get("/{run_id}/stream")
-async def stream(run_id: uuid.UUID, token: str = Query(default="")):
+async def stream(run_id: uuid.UUID, token: str = Query(default=""), db: AsyncSession = Depends(get_db)):
     # EventSource cannot send Authorization headers, so the token arrives as a query param.
     from app.core.security import decode_token
 
-    if not decode_token(token):
+    claims = decode_token(token)
+    if not claims:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing token")
+
+    run = await db.get(Run, run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    _assert_run_access(run, claims)
 
     async def event_gen():
         async for ev in subscribe_events(str(run_id)):
@@ -407,6 +438,7 @@ async def list_artifacts(
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     rows = (await db.execute(
         select(RunArtifact).where(RunArtifact.run_id == run_id)
     )).scalars().all()
@@ -436,6 +468,7 @@ async def presign_artifact(
     run = await db.get(Run, run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    _assert_run_access(run, _user)
     artifact = (await db.execute(
         select(RunArtifact).where(
             RunArtifact.run_id == run_id,
@@ -551,7 +584,11 @@ async def latest_report(
 # --------------------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------------------
-async def _report_json(db: AsyncSession, run_id: uuid.UUID, kind: str) -> dict:
+async def _report_json(db: AsyncSession, run_id: uuid.UUID, kind: str, user: dict) -> dict:
+    run = await db.get(Run, run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+    _assert_run_access(run, user)
     row = (await db.execute(
         select(Report).where(Report.run_id == run_id, Report.kind == kind)
     )).scalar_one_or_none()
